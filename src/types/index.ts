@@ -133,6 +133,11 @@ export interface OrchestratorConfig {
       max_requests: number;
     };
   };
+  cache: {
+    enabled: boolean;
+    redis_url: string;
+    default_ttl_seconds: number;
+  };
 }
 
 // Audit Log Types

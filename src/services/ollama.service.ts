@@ -157,4 +157,26 @@ RULES:
     const fullPrompt = `Context:\n${context}\n\nUser Request:\n${prompt}`;
     return this.generate(fullPrompt, requestId, options);
   }
+
+  /**
+   * Health check for Ollama service
+   */
+  async healthCheck(): Promise<{ healthy: boolean; latency_ms?: number; error?: string }> {
+    const startTime = Date.now();
+
+    try {
+      const response = await this.client.get('/api/tags', { timeout: 5000 });
+      const latency = Date.now() - startTime;
+
+      return {
+        healthy: response.status === 200,
+        latency_ms: latency
+      };
+    } catch (error) {
+      return {
+        healthy: false,
+        error: error instanceof Error ? error.message : 'Unknown error'
+      };
+    }
+  }
 }

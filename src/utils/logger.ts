@@ -63,3 +63,37 @@ export function logError(requestId: string, error: Error | string, meta?: any): 
 export function logMetric(metric: string, value: number, tags?: Record<string, string>): void {
   logger.info('metric', { metric, value, tags, timestamp: new Date().toISOString() });
 }
+
+export function logHttpRequest(
+  requestId: string,
+  method: string,
+  path: string,
+  statusCode: number,
+  durationMs: number,
+  meta?: any
+): void {
+  logger.info('http_request', {
+    request_id: requestId,
+    method,
+    path,
+    status_code: statusCode,
+    duration_ms: durationMs,
+    ...meta
+  });
+}
+
+export function logPerformance(
+  requestId: string,
+  operation: string,
+  durationMs: number,
+  success: boolean,
+  meta?: any
+): void {
+  logger.info('performance', {
+    request_id: requestId,
+    operation,
+    duration_ms: durationMs,
+    success,
+    ...meta
+  });
+}

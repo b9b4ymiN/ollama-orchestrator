@@ -27,5 +27,10 @@ export const config: OrchestratorConfig = {
       window_ms: parseInt(process.env.RATE_LIMIT_WINDOW_MS || '60000'),
       max_requests: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS || '100')
     }
+  },
+  cache: {
+    enabled: process.env.CACHE_ENABLED === 'true',
+    redis_url: process.env.REDIS_URL || 'redis://localhost:6379',
+    default_ttl_seconds: parseInt(process.env.CACHE_TTL_SECONDS || '300')
   }
 };

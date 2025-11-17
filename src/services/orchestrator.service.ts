@@ -1,8 +1,11 @@
 import { v4 as uuidv4 } from 'uuid';
 import { OllamaService } from './ollama.service';
 import { MCPService } from './mcp.service';
+import { cacheService } from './cache.service';
+import { sessionService } from './session.service';
 import { AskRequest, AskResponse, AuditLog } from '../types';
 import { logger, logAudit, logError, logMetric } from '../utils/logger';
+import crypto from 'crypto';
 
 export class OrchestratorService {
   private ollamaService: OllamaService;
@@ -31,11 +34,63 @@ export class OrchestratorService {
     });
 
     try {
-      // Step 1: Call Ollama to get initial response
+      // Check cache for simple queries (no tool calls)
+      if (!request.options?.allow_tool_calls) {
+        const cacheKey = this.generateCacheKey(request.prompt, request.options);
+        const cachedResponse = await cacheService.get<AskResponse>(cacheKey);
+
+        if (cachedResponse) {
+          logger.info('Cache hit for request', {
+            request_id: requestId,
+            cache_key: cacheKey
+          });
+
+          logMetric('cache_hit', 1, { request_id: requestId });
+
+          // Return cached response with new request_id and timestamps
+          return {
+            ...cachedResponse,
+            request_id: requestId,
+            meta: {
+              ...cachedResponse.meta,
+              timestamps: {
+                received: timestamps.received,
+                completed: new Date().toISOString()
+              },
+              cached: true
+            }
+          };
+        }
+
+        logMetric('cache_miss', 1, { request_id: requestId });
+      }
+
+      // Step 1: Save user message to session
+      await sessionService.addMessage(
+        request.session_id,
+        request.user_id,
+        'user',
+        request.prompt
+      );
+
+      // Step 2: Get conversation context if requested
+      let fullPrompt = request.prompt;
+      if (request.options?.use_context) {
+        const context = await sessionService.getConversationContext(request.session_id, 10);
+        if (context) {
+          fullPrompt = `Previous conversation:\n${context}\n\nCurrent request: ${request.prompt}`;
+          logger.info('Using conversation context', {
+            request_id: requestId,
+            session_id: request.session_id
+          });
+        }
+      }
+
+      // Step 3: Call Ollama to get initial response
       timestamps.ollama_start = new Date().toISOString();
 
       const llmOutput = await this.ollamaService.generate(
-        request.prompt,
+        fullPrompt,
         requestId,
         {
           temperature: request.options?.temperature,
@@ -45,14 +100,14 @@ export class OrchestratorService {
 
       timestamps.ollama_end = new Date().toISOString();
 
-      // Step 2: Check if LLM wants to call a tool
+      // Step 4: Check if LLM wants to call a tool
       if (llmOutput.tool_call && request.options?.allow_tool_calls) {
         logger.info('LLM requested tool call', {
           request_id: requestId,
           tool: llmOutput.tool_call.name
         });
 
-        // Step 3: Call MCP tool
+        // Step 5: Call MCP tool
         timestamps.mcp_start = new Date().toISOString();
 
         const mcpResponse = await this.mcpService.callTool(
@@ -77,7 +132,7 @@ export class OrchestratorService {
           return errorResponse;
         }
 
-        // Step 4: Send tool result back to Ollama for finalization
+        // Step 6: Send tool result back to Ollama for finalization
         timestamps.ollama_start = new Date().toISOString();
 
         const finalPrompt = this.constructFinalPrompt(
@@ -105,6 +160,20 @@ export class OrchestratorService {
           has_tool_call: 'true'
         });
 
+        // Save assistant response to session
+        if (finalOutput.answer) {
+          await sessionService.addMessage(
+            request.session_id,
+            request.user_id,
+            'assistant',
+            finalOutput.answer,
+            {
+              tool_used: llmOutput.tool_call.name,
+              had_tool_call: true
+            }
+          );
+        }
+
         this.logAuditTrail(
           request,
           requestId,
@@ -131,7 +200,7 @@ export class OrchestratorService {
         };
       }
 
-      // Step 5: Direct answer (no tool call needed)
+      // Step 7: Direct answer (no tool call needed)
       timestamps.completed = new Date().toISOString();
 
       const latency = this.calculateLatency(timestamps.received, timestamps.completed);
@@ -152,7 +221,7 @@ export class OrchestratorService {
         llmOutput.answer
       );
 
-      return {
+      const response: AskResponse = {
         request_id: requestId,
         status: 'completed',
         result: {
@@ -163,6 +232,29 @@ export class OrchestratorService {
           latency_ms: latency
         }
       };
+
+      // Save assistant response to session
+      if (llmOutput.answer) {
+        await sessionService.addMessage(
+          request.session_id,
+          request.user_id,
+          'assistant',
+          llmOutput.answer,
+          { had_tool_call: false }
+        );
+      }
+
+      // Cache the response if tool calls not allowed
+      if (!request.options?.allow_tool_calls) {
+        const cacheKey = this.generateCacheKey(request.prompt, request.options);
+        await cacheService.set(cacheKey, response);
+        logger.info('Response cached', {
+          request_id: requestId,
+          cache_key: cacheKey
+        });
+      }
+
+      return response;
     } catch (error) {
       timestamps.completed = new Date().toISOString();
 
@@ -213,6 +305,11 @@ Remember to output valid JSON in the format: {"answer": "your response"}`;
 
   private calculateLatency(start: string, end: string): number {
     return new Date(end).getTime() - new Date(start).getTime();
+  }
+
+  private generateCacheKey(prompt: string, options?: any): string {
+    const data = JSON.stringify({ prompt, options });
+    return `cache:prompt:${crypto.createHash('md5').update(data).digest('hex')}`;
   }
 
   private logAuditTrail(

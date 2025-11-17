@@ -1,9 +1,12 @@
 import express, { Application } from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
+import swaggerUi from 'swagger-ui-express';
 import { config } from './config';
+import { swaggerSpec } from './config/swagger';
 import { logger } from './utils/logger';
 import { requestIdMiddleware, rateLimiter, errorHandler } from './middleware/security.middleware';
+import { httpLoggingMiddleware } from './middleware/logging.middleware';
 import apiRoutes from './routes/api.routes';
 import mcpRoutes from './routes/mcp.routes';
 
@@ -32,16 +35,19 @@ app.use(
   )
 );
 
-// Request logging
-app.use((req, res, next) => {
-  const requestId = req.headers['x-request-id'] as string;
-  logger.info('Incoming request', {
-    request_id: requestId,
-    method: req.method,
-    path: req.path,
-    ip: req.ip
-  });
-  next();
+// HTTP request/response logging
+app.use(httpLoggingMiddleware);
+
+// API Documentation
+app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec, {
+  customCss: '.swagger-ui .topbar { display: none }',
+  customSiteTitle: 'Ollama Orchestrator API Docs'
+}));
+
+// Swagger JSON endpoint
+app.get('/api-docs.json', (req, res) => {
+  res.setHeader('Content-Type', 'application/json');
+  res.send(swaggerSpec);
 });
 
 // Routes
@@ -54,12 +60,15 @@ app.get('/', (req, res) => {
     service: 'Ollama Orchestrator API',
     version: '1.0.0',
     status: 'running',
+    documentation: `http://localhost:${config.server.port}/api-docs`,
     endpoints: {
       health: 'GET /api/health',
       ask: 'POST /api/ask',
       config: 'GET /api/config',
       mcp_proxy: 'POST /internal/mcp/proxy',
-      mcp_tools: 'GET /internal/mcp/tools'
+      mcp_tools: 'GET /internal/mcp/tools',
+      api_docs: 'GET /api-docs',
+      swagger_json: 'GET /api-docs.json'
     }
   });
 });

@@ -167,4 +167,27 @@ export class MCPService {
   getApprovalRequiredTools(): string[] {
     return config.security.require_approval_tools;
   }
+
+  /**
+   * Health check for MCP service
+   */
+  async healthCheck(): Promise<{ healthy: boolean; latency_ms?: number; error?: string }> {
+    const startTime = Date.now();
+
+    try {
+      // Try to get tools list as a health check
+      const response = await this.client.get('/health', { timeout: 5000 });
+      const latency = Date.now() - startTime;
+
+      return {
+        healthy: response.status === 200,
+        latency_ms: latency
+      };
+    } catch (error) {
+      return {
+        healthy: false,
+        error: error instanceof Error ? error.message : 'Unknown error'
+      };
+    }
+  }
 }
